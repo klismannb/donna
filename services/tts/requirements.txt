@@ -1,0 +1,15 @@
+# TTS service — Kokoro PT-BR via FastAPI
+
+# --- Servico HTTP ---
+fastapi==0.115.4
+uvicorn[standard]==0.32.0
+
+# --- TTS ---
+kokoro==0.9.4
+misaki[pt]>=0.9.4        # G2P PT-BR. Kokoro 0.9.4 exige misaki>=0.9.4.
+soundfile==0.12.1
+
+# scipy + numpy ja vem como dependencia transitiva do kokoro,
+# usamos pra resample 24kHz -> 8kHz (formato Asterisk Playback).
+scipy>=1.13
+numpy>=1.26
