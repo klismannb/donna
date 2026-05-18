@@ -1,5 +1,28 @@
 # Security Policy
 
+## Audit history
+
+Audit interno realizado em 2026-05-18 (referência: framework NIST CSF + CIS Linux
++ OWASP Top 10). Findings classificados Critical/High/Medium/Low. Fixes
+aplicados em `chore(security): apply audit quick wins`:
+
+- **H-02**: AMI bind alterado pra `127.0.0.1` em `manager.conf.sample`
+- **L-04**: prompts do parser/intent agora delimitam input do usuário com
+  `<<<USER>>>...<<<END_USER>>>` (mitigação de prompt injection)
+- **L-05**: heartbeat task agora cancela limpa no shutdown
+- **M-02**: `infra/scripts/backup-db.sh` (gpg AES256 + gzip)
+- **M-05**: PII masking opcional (`LEMBRETE_MASK_PII=true`)
+- **Pre-commit hook**: `.githooks/pre-commit` bloqueia commit com padrão
+  de segredo. Instala uma vez: `git config core.hooksPath .githooks`.
+
+Findings residuais (ação manual obrigatória):
+- **H-01**: rotacionar AMI secret, PJSIP password, Splunk password, Telegram
+  bot token, HEC token — todos passaram pela session de desenvolvimento.
+- **H-03**: APScheduler SQLAlchemyJobStore usa pickle (RCE se DB substituído).
+  Mitigação: `chmod 600 ~/lembrete-data/lembrete.db`.
+- **M-01**: `chmod 600 infra/.env`. Em filesystem `/mnt/c` o chmod é
+  ignorado; pra proteção real, mover .env pra `~/.config/donna/.env`.
+
 ## Threat model
 
 D.O.N.N.A. é um sistema **single-user, single-tenant** que roda inteiramente
@@ -36,10 +59,17 @@ o real.
 
 ```bash
 # Antes de qualquer commit, busca padrões de segredo conhecidos
-git diff --cached | grep -E 'sk-ant-|[0-9]{8,10}:[A-Za-z0-9_-]{35}' && echo "ABORT: segredo no diff"
+# (patterns especificos pra evitar false-positive com mencoes textuais)
+git diff --cached | grep -E 'sk-ant-[A-Za-z0-9_-]{20,}|[0-9]{8,10}:[A-Za-z0-9_-]{35}' \
+  && echo "ABORT: segredo no diff"
 
 # Confere que .env nao foi staged por engano
 git diff --cached --name-only | grep -E '^\.env$|\.env\.[^e]' && echo "ABORT: .env staged"
+```
+
+O hook em `.githooks/pre-commit` faz isso automaticamente. Ative com:
+```bash
+git config core.hooksPath .githooks
 ```
 
 ## Reporting

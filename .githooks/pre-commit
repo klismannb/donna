@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Pre-commit hook anti-segredo.
+#
+# Instala uma vez (no clone fresh):
+#   git config core.hooksPath .githooks
+#
+# Bloqueia commit se detectar:
+#   - Telegram bot tokens
+#   - Anthropic API keys (sk-ant-*)
+#   - HEC tokens UUID (heuristica: linha tem TOKEN e UUID)
+#   - .env staged sem ser .env.example
+#   - WAVs, .db, .jsonl staged
+
+set -e
+
+# 1. Procura padroes obvios de segredo no diff staged.
+# Patterns sao especificos pra evitar falsos positivos com mencoes textuais
+# do prefixo (ex: "sk-ant-" sozinho em comentario ou doc).
+PATTERNS=(
+  "sk-ant-[A-Za-z0-9_-]{20,}"                  # Anthropic API key (real, tem chars depois)
+  "[0-9]{8,10}:[A-Za-z0-9_-]{35}"              # Telegram bot token
+  "ghp_[A-Za-z0-9]{36,}"                       # GitHub personal token classico
+  "github_pat_[A-Za-z0-9_]{80,}"               # GitHub fine-grained token
+)
+for pat in "${PATTERNS[@]}"; do
+  if git diff --cached -U0 | grep -E "^\+" | grep -qE "$pat"; then
+    echo "ABORT: padrao de segredo detectado no diff: $pat" >&2
+    echo "       inspecione com: git diff --cached -U0 | grep -E '$pat'" >&2
+    exit 1
+  fi
+done
+
+# 2. Bloqueia .env (mas permite .env.example)
+BAD=$(git diff --cached --name-only --diff-filter=AM | \
+  grep -E '(^|/)\.env$|(^|/)\.env\.(?!example)' || true)
+if [ -n "$BAD" ]; then
+  echo "ABORT: arquivo .env staged:" >&2
+  echo "$BAD" >&2
+  exit 1
+fi
+
+# 3. Bloqueia binarios/runtime
+BAD=$(git diff --cached --name-only --diff-filter=AM | \
+  grep -E '\.(db|sqlite|sqlite3|wav|mp3|jsonl|log)$' || true)
+if [ -n "$BAD" ]; then
+  echo "ABORT: arquivo de runtime staged (provavelmente erro):" >&2
+  echo "$BAD" >&2
+  echo "       adicione ao .gitignore" >&2
+  exit 1
+fi
+
+# 4. Avisa se mudou arquivos .sample (lembra de checar placeholders)
+SAMPLES=$(git diff --cached --name-only | grep '\.sample$' || true)
+if [ -n "$SAMPLES" ]; then
+  echo "AVISO: arquivos .sample modificados. Confirme que NAO contem segredos reais:" >&2
+  echo "$SAMPLES" | sed 's/^/  - /' >&2
+  # nao aborta, so avisa
+fi
+
+exit 0

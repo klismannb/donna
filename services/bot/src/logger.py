@@ -30,9 +30,11 @@ Schema do evento (Decisao 18):
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import logging.handlers
+import os
 import queue
 import threading
 import time
@@ -65,6 +67,9 @@ class JSONFormatter(logging.Formatter):
         # se houver excecao, anexa
         if record.exc_info:
             fields["exc"] = self.formatException(record.exc_info)
+
+        # Masking PII opcional (M-05). No-op se LEMBRETE_MASK_PII nao setado.
+        fields = _mask_fields_recursive(fields)
 
         ts = datetime.fromtimestamp(record.created, tz=config.TZ).isoformat()
         payload = {
@@ -222,6 +227,43 @@ class SplunkHECHandler(logging.Handler):
         self._stop.set()
         self._worker.join(timeout=3)
         super().close()
+
+
+# -----------------------------------------------------------------------------
+# PII masking opcional (mitigacao M-05 do security audit)
+# -----------------------------------------------------------------------------
+# Quando LEMBRETE_MASK_PII=true no .env, campos sensiveis sao mascarados nos
+# logs (primeiros 30 chars + hash). Util pra compartilhar logs em troubleshooting
+# sem vazar dados pessoais. Default: false (single-user local, sem necessidade).
+_MASK_PII = os.getenv("LEMBRETE_MASK_PII", "").lower() in ("1", "true", "yes")
+_PII_FIELDS = {
+    "transcricao", "transcricao_final", "evento_descricao",
+    "descricao_completa", "texto_audio", "user_text_preview",
+    "raw_msg", "msg",
+}
+
+
+def _mask_value(value: Any, preview_chars: int = 30) -> str:
+    """Retorna 'preview...HASH:abcd1234' (hash truncado 8 chars)."""
+    s = str(value)
+    if len(s) <= preview_chars:
+        return s
+    h = hashlib.sha256(s.encode("utf-8")).hexdigest()[:8]
+    return f"{s[:preview_chars]}...HASH:{h}"
+
+
+def _mask_fields_recursive(obj: Any) -> Any:
+    """Aplica masking nos campos PII conhecidos, recursivamente em dicts/lists."""
+    if not _MASK_PII:
+        return obj
+    if isinstance(obj, dict):
+        return {
+            k: (_mask_value(v) if k in _PII_FIELDS else _mask_fields_recursive(v))
+            for k, v in obj.items()
+        }
+    if isinstance(obj, list):
+        return [_mask_fields_recursive(x) for x in obj]
+    return obj
 
 
 # -----------------------------------------------------------------------------

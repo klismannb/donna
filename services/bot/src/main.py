@@ -34,48 +34,54 @@ async def _heartbeat_loop(sched, bridge) -> None:
     Inclui snapshot de saude: jobs agendados, tamanho do DB, conexao AMI.
     Se a Donna sumir do log do Splunk por mais de 2 ciclos (10min), eh
     sinal de problema.
+
+    Sai limpo em CancelledError (chamado por _post_shutdown).
     """
     log.info("heartbeat_started", interval_sec=HEARTBEAT_INTERVAL_SEC)
-    while True:
-        try:
-            # tamanho do DB
-            db_size = 0
+    try:
+        while True:
             try:
-                db_size = os.path.getsize(config.DB_PATH)
-            except OSError:
-                pass
+                # tamanho do DB
+                db_size = 0
+                try:
+                    db_size = os.path.getsize(config.DB_PATH)
+                except OSError:
+                    pass
 
-            # jobs no scheduler
-            jobs = sched.get_jobs() if sched else []
+                # jobs no scheduler
+                jobs = sched.get_jobs() if sched else []
 
-            # contagem rapida de reminders
-            with db.connect() as conn:
-                pendentes = conn.execute(
-                    "SELECT COUNT(*) FROM reminders WHERE status = 'pendente'"
-                ).fetchone()[0]
-                respondidos = conn.execute(
-                    "SELECT COUNT(*) FROM reminders WHERE status = 'respondido'"
-                ).fetchone()[0]
-                falhou = conn.execute(
-                    "SELECT COUNT(*) FROM reminders WHERE status = 'falhou'"
-                ).fetchone()[0]
+                # contagem rapida de reminders
+                with db.connect() as conn:
+                    pendentes = conn.execute(
+                        "SELECT COUNT(*) FROM reminders WHERE status = 'pendente'"
+                    ).fetchone()[0]
+                    respondidos = conn.execute(
+                        "SELECT COUNT(*) FROM reminders WHERE status = 'respondido'"
+                    ).fetchone()[0]
+                    falhou = conn.execute(
+                        "SELECT COUNT(*) FROM reminders WHERE status = 'falhou'"
+                    ).fetchone()[0]
 
-            log.info(
-                "bot_heartbeat",
-                uptime_sec=int(time.monotonic() - _START_TIME),
-                jobs_agendados=len(jobs),
-                next_job_in_sec=int(
-                    (jobs[0].next_run_time.timestamp() - time.time())
-                ) if jobs and jobs[0].next_run_time else None,
-                db_size_kb=db_size // 1024,
-                reminders_pendentes=pendentes,
-                reminders_respondidos_total=respondidos,
-                reminders_falhou_total=falhou,
-                ami_connected=bool(getattr(bridge, "_connected", False)),
-            )
-        except Exception:
-            log.exception("heartbeat_failed")
-        await asyncio.sleep(HEARTBEAT_INTERVAL_SEC)
+                log.info(
+                    "bot_heartbeat",
+                    uptime_sec=int(time.monotonic() - _START_TIME),
+                    jobs_agendados=len(jobs),
+                    next_job_in_sec=int(
+                        (jobs[0].next_run_time.timestamp() - time.time())
+                    ) if jobs and jobs[0].next_run_time else None,
+                    db_size_kb=db_size // 1024,
+                    reminders_pendentes=pendentes,
+                    reminders_respondidos_total=respondidos,
+                    reminders_falhou_total=falhou,
+                    ami_connected=bool(getattr(bridge, "_connected", False)),
+                )
+            except Exception:
+                log.exception("heartbeat_failed")
+            await asyncio.sleep(HEARTBEAT_INTERVAL_SEC)
+    except asyncio.CancelledError:
+        log.info("heartbeat_cancelled")
+        raise
 
 
 _START_TIME = time.monotonic()
@@ -123,6 +129,9 @@ def main() -> None:
     sched = sched_mod.init_scheduler(on_fire=_on_fire)
 
     # 5. post_init / post_shutdown do Telegram
+    # Slot pra guardar a task do heartbeat e cancelar limpo no shutdown
+    heartbeat_task: dict[str, asyncio.Task | None] = {"t": None}
+
     async def _post_init(app):
         try:
             await bridge.start()
@@ -133,10 +142,20 @@ def main() -> None:
         sched.start()
         log.info("scheduler_started")
         log.info("scheduler_jobs_loaded", count=len(sched.get_jobs()))
-        # Inicia heartbeat (task em background)
-        asyncio.create_task(_heartbeat_loop(sched, bridge))
+        # Inicia heartbeat (task em background; ref guardada pra cancelar no shutdown)
+        heartbeat_task["t"] = asyncio.create_task(_heartbeat_loop(sched, bridge))
 
     async def _post_shutdown(app):
+        # Cancela heartbeat ANTES do scheduler/bridge pra evitar
+        # "Task was destroyed but it is pending"
+        t = heartbeat_task.get("t")
+        if t and not t.done():
+            t.cancel()
+            try:
+                await t
+            except (asyncio.CancelledError, Exception):
+                pass
+            log.info("heartbeat_stopped")
         try:
             sched.shutdown(wait=False)
             log.info("scheduler_stopped")

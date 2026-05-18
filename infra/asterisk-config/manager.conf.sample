@@ -14,16 +14,21 @@
 [general]
 enabled = yes
 port = 5038
-bindaddr = 0.0.0.0
+; Decisao 25: bot roda nativo no WSL2 (mesma maquina do Asterisk),
+; entao AMI so precisa escutar em loopback. Reduz superficie de ataque
+; (H-02 do security audit).
+bindaddr = 127.0.0.1
 displayconnects = yes
 
 [lembrete-bot]
 secret = AMI_SECRET_PLACEHOLDER
 deny = 0.0.0.0/0.0.0.0
 permit = 127.0.0.1/255.255.255.255
-permit = 172.16.0.0/255.240.0.0      ; ranges padrao do Docker (172.17/16, 172.18/16, ...)
-permit = 192.168.0.0/255.255.0.0     ; LAN domestica tipica
-permit = 10.0.0.0/255.0.0.0          ; WSL2 mirrored / outras LANs
+; Se um dia precisar de AMI remoto (bot em container, dev em outra maquina),
+; descomenta o que for relevante e troca bindaddr acima pra 0.0.0.0:
+; permit = 172.16.0.0/255.240.0.0      ; ranges padrao do Docker
+; permit = 192.168.0.0/255.255.0.0     ; LAN domestica
+; permit = 10.0.0.0/255.0.0.0          ; WSL2 mirrored / outras LANs
 
 ; Permissoes minimas para Originate + receber UserEvent
 read = system,call,user,verbose
