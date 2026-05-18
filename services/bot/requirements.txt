@@ -1,0 +1,16 @@
+# Requirements do bot lembrete.
+# Decisao 25: bot roda nativo no WSL2 (nao em Docker), entao instalar com:
+#   cd services/bot
+#   python3 -m venv .venv
+#   source .venv/bin/activate
+#   pip install -r requirements.txt
+
+# --- Stage atual (config, db, logger, claude_client, parser, intent) ---
+# Tudo Python 3.11+ stdlib. Nada a instalar.
+
+# --- Vira-pra-frente (proximos componentes) ---
+python-telegram-bot==21.6      # telegram_handler
+APScheduler==3.10.4            # scheduler
+SQLAlchemy==2.0.36             # APScheduler SQLAlchemyJobStore
+panoramisk==1.4                # AMI async cliente (asterisk_bridge)
+httpx==0.27.2                  # cliente HTTP pros servicos TTS/STT
