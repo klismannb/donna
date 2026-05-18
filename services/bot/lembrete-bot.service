@@ -1,0 +1,36 @@
+# Systemd unit pra rodar a Donna (lembrete-bot) como servico.
+#
+# IMPORTANTE: usamos um wrapper em $HOME/.local/bin/lembrete-bot-runner.sh
+# porque o path do projeto pode ter espacos ("Sistema de Lembrete"), e o
+# systemd parseia espacos como separadores de argumento — quebra ExecStart
+# direto.
+#
+# O wrapper eh criado pelo install-systemd.sh com o path absoluto correto.
+#
+# Comandos uteis:
+#   systemctl --user status lembrete-bot
+#   systemctl --user restart lembrete-bot
+#   systemctl --user stop lembrete-bot
+#   journalctl --user -u lembrete-bot -f
+
+[Unit]
+Description=Donna — sistema de lembretes por ligacao
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=__PROJECT_ROOT__/infra/.env
+Environment=PYTHONUNBUFFERED=1
+ExecStartPre=/bin/sleep 5
+ExecStart=%h/.local/bin/lembrete-bot-runner.sh
+Restart=on-failure
+RestartSec=10s
+KillMode=mixed
+TimeoutStopSec=30s
+
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=default.target
