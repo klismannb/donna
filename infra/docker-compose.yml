@@ -1,0 +1,127 @@
+# =============================================================================
+# docker-compose.yml
+#
+# Fase 0: apenas Splunk (sistema nervoso primeiro - principio do DESIGN).
+# Fase 1: descomenta bot/tts/stt quando estiverem prontos.
+#
+# Como subir:
+#   cd infra
+#   cp .env.example .env     # e edita
+#   docker compose up -d splunk
+#
+# Web UI Splunk:  http://localhost:8000  (admin / $SPLUNK_PASSWORD)
+# HEC endpoint:   http://localhost:8088/services/collector
+# =============================================================================
+
+services:
+
+  splunk:
+    image: splunk/splunk:latest
+    container_name: lembrete-splunk
+    hostname: splunk
+    restart: unless-stopped
+    environment:
+      # Aceite da licenca (Splunk pediu uma flag adicional em 2025+).
+      SPLUNK_START_ARGS: "--accept-license"
+      SPLUNK_GENERAL_TERMS: "--accept-sgt-current-at-splunk-com"
+      SPLUNK_PASSWORD: "${SPLUNK_PASSWORD}"
+      SPLUNK_HEC_TOKEN: "${SPLUNK_HEC_TOKEN}"   # injetado no Splunk no primeiro boot
+    ports:
+      - "8000:8000"   # Web UI
+      - "8088:8088"   # HEC
+      - "8089:8089"   # mgmt (so se precisar de splunkd remoto)
+    volumes:
+      - splunk_var:/opt/splunk/var
+      - splunk_etc:/opt/splunk/etc
+    networks:
+      - lembrete_net
+    healthcheck:
+      test: ["CMD", "curl", "-fk", "https://localhost:8089/services/server/info"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 90s
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: lembrete-ollama
+    hostname: ollama
+    restart: unless-stopped
+    ports:
+      # Porta 11434 do Windows pode estar ocupada por Ollama Desktop nativo.
+      # Mapeamos 11435 no host -> 11434 no container pra evitar conflito.
+      # Atualize OLLAMA_URL=http://localhost:11435 no .env.
+      - "11435:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    networks:
+      - lembrete_net
+    # GPU: descomenta se voce tiver NVIDIA + nvidia-container-toolkit.
+    # Sem GPU funciona, so fica mais lento (~10-20 tok/s em CPU).
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+  tts:
+    build: ../services/tts
+    container_name: lembrete-tts
+    hostname: tts
+    restart: unless-stopped
+    ports:
+      - "8001:8001"
+    environment:
+      # Voz default: pf_dora (feminina). Alternativa: pm_alex.
+      TTS_DEFAULT_VOICE: "${TTS_DEFAULT_VOICE:-pf_dora}"
+    volumes:
+      # Cache do modelo Kokoro pra nao re-baixar a cada container recreate
+      - tts_models:/root/.cache
+    networks:
+      - lembrete_net
+
+  stt:
+    build: ../services/stt
+    container_name: lembrete-stt
+    hostname: stt
+    restart: unless-stopped
+    ports:
+      - "8002:8002"
+    environment:
+      WHISPER_MODEL: "${WHISPER_MODEL:-small}"
+      WHISPER_DEVICE: "${WHISPER_DEVICE:-cpu}"
+      WHISPER_COMPUTE_TYPE: "${WHISPER_COMPUTE_TYPE:-int8}"
+    volumes:
+      # Cache do modelo Whisper pra nao re-baixar (~500MB pra 'small')
+      - stt_models:/root/.cache
+    networks:
+      - lembrete_net
+
+  # ---------------------------------------------------------------------------
+  # Nota: bot NAO esta no compose. Decisao 25 (revisada) coloca o bot
+  # rodando nativo no WSL2 (systemd), nao em container. Ele chama
+  # http://localhost:11434 (Ollama), http://localhost:8001 (TTS),
+  # http://localhost:8002 (STT) diretamente.
+
+networks:
+  lembrete_net:
+    driver: bridge
+
+volumes:
+  splunk_var:
+  splunk_etc:
+  ollama_data:
+  tts_models:
+  stt_models:
+  lembrete_db:
+  lembrete_audios:
+  lembrete_logs:
+  lembrete_backups:

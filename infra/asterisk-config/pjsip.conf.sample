@@ -1,0 +1,79 @@
+;
+; pjsip.conf - SIP via PJSIP (driver moderno do Asterisk)
+;
+; Caminho:    /etc/asterisk/pjsip.conf
+; Recarregar: sudo asterisk -rx 'pjsip reload'
+;
+; Diagnostico util:
+;   sudo asterisk -rx 'pjsip show endpoint secretaria'
+;   sudo asterisk -rx 'pjsip show aors'
+;   sudo asterisk -rx 'pjsip show auths'
+;   sudo asterisk -rx 'pjsip show contacts'
+;
+; Layout (convencao PJSIP):
+;   - 1 transport UDP 5060
+;   - Endpoint e AOR compartilham o nome "secretaria" (tipos diferentes).
+;     Isso eh OBRIGATORIO porque o registrar do PJSIP busca o AOR pelo nome
+;     que vem no user da URI SIP (To: header), nao pelo campo aors= do endpoint.
+;     Se o softphone registra como sip:secretaria@..., precisa existir um AOR
+;     chamado 'secretaria'.
+;   - Auth tem nome separado porque eh so referenciado, nao buscado por nome.
+;
+; Notas:
+;   - Substitua o valor de 'password' por um segredo forte ANTES de copiar
+;     pra /etc/asterisk/pjsip.conf. O mesmo segredo vai no softphone.
+;   - external_media_address / external_signaling_address: SO PRECISA SE o
+;     softphone estiver FORA da maquina Windows (em outro device da LAN).
+;     Pra teste local com softphone no proprio Windows, ignora.
+;
+
+;==============================================================================
+; TRANSPORT
+;==============================================================================
+[transport-udp]
+type = transport
+protocol = udp
+bind = 0.0.0.0:5060
+; Descomenta as 4 linhas abaixo se for testar com softphone em outra maquina
+; da LAN, e troca pelo IP do Windows na LAN:
+; external_media_address = 192.168.1.X
+; external_signaling_address = 192.168.1.X
+; local_net = 192.168.0.0/16
+; local_net = 10.0.0.0/8
+
+;==============================================================================
+; ENDPOINT (type=endpoint) — comportamento da chamada
+;==============================================================================
+[secretaria]
+type = endpoint
+context = lembretes-out                  ; dialplan que recebe Originate
+disallow = all
+allow = ulaw
+allow = alaw
+direct_media = no
+rtp_symmetric = yes
+force_rport = yes
+rewrite_contact = yes
+dtmf_mode = rfc4733
+language = pt_BR
+auth = secretaria-auth
+aors = secretaria
+
+;==============================================================================
+; AOR (type=aor) — onde o softphone esta registrado.
+; Mesmo nome do endpoint, type=aor.
+;==============================================================================
+[secretaria]
+type = aor
+max_contacts = 2
+remove_existing = yes
+qualify_frequency = 30
+
+;==============================================================================
+; AUTH (type=auth) — credenciais. Nome separado.
+;==============================================================================
+[secretaria-auth]
+type = auth
+auth_type = userpass
+username = secretaria
+password = SECRETARIA_SECRET_PLACEHOLDER

@@ -1,0 +1,73 @@
+;
+; extensions.conf - Dialplan minimo da Fase 0 + esqueleto da Fase 1
+;
+; Caminho:    /etc/asterisk/extensions.conf
+; Recarregar: sudo asterisk -rx 'dialplan reload'
+;
+; Contextos:
+;   - [lembretes-out]   : chamadas originadas pelo AMI Originate, tocam o
+;                          WAV pre-gerado, gravam a resposta e devolvem
+;                          UserEvent pro bot.
+;   - [internal-test]   : numero 999 pra TESTAR ligacao local (Fase 0).
+;                          Tira o "It works!" original e poe um beep.
+;
+
+;==============================================================================
+; CONSTANTES (override via globals quando precisar)
+;==============================================================================
+[globals]
+LEMBRETE_SOUNDS_DIR = /var/lib/asterisk/sounds/lembrete
+RESPOSTAS_DIR = /var/spool/asterisk/lembrete-respostas
+MAX_RESPOSTA_SEG = 30
+
+;==============================================================================
+; FASE 0 - teste de softphone -> Asterisk
+;==============================================================================
+[internal-test]
+exten => 999,1,NoOp(Fase 0: teste de eco/beep)
+ same =>     n,Answer()
+ same =>     n,Wait(1)
+ same =>     n,Playback(beep)
+ same =>     n,Playback(demo-thanks)
+ same =>     n,Hangup()
+
+; Aponte o endpoint secretaria pra esse contexto SOMENTE durante a Fase 0
+; (no pjsip.conf, context = internal-test). Depois troca pra lembretes-out.
+
+;==============================================================================
+; FASE 1 - chamadas originadas pelo bot
+;==============================================================================
+;
+; Chamada do AMI Originate (de services/bot/src/asterisk_bridge.py):
+;
+;   Action: Originate
+;   Channel: PJSIP/secretaria
+;   Context: lembretes-out
+;   Exten: s
+;   Priority: 1
+;   CallerID: "Lembrete" <lembrete>
+;   Variable: REMINDER_ID=42
+;   Variable: AUDIO_FILE=reminder_42       ; sem extensao
+;   Variable: ATTEMPT_NUM=1
+;
+[lembretes-out]
+exten => s,1,NoOp(Lembrete reminder_id=${REMINDER_ID} tentativa=${ATTEMPT_NUM})
+ same =>   n,Answer()
+ same =>   n,Wait(1)
+ same =>   n,UserEvent(LembreteAtendido,reminder_id: ${REMINDER_ID},attempt: ${ATTEMPT_NUM})
+ same =>   n,Playback(${LEMBRETE_SOUNDS_DIR}/${AUDIO_FILE})
+ same =>   n,Wait(1)
+ same =>   n,Playback(beep)
+ ; Grava ate o usuario ficar 2s em silencio OU 30s totais.
+ ; Formato wav padrao do Asterisk: 8kHz 16-bit mono.
+ same =>   n,Record(${RESPOSTAS_DIR}/resposta_${REMINDER_ID}_${ATTEMPT_NUM}.wav,2,${MAX_RESPOSTA_SEG},k)
+ same =>   n,Playback(auth-thankyou)
+ same =>   n,UserEvent(LembreteRespostaGravada,reminder_id: ${REMINDER_ID},attempt: ${ATTEMPT_NUM},file: ${RESPOSTAS_DIR}/resposta_${REMINDER_ID}_${ATTEMPT_NUM}.wav)
+ same =>   n,Hangup()
+
+; Tratamento de erro/nao-atendido (acionado se Originate retornar fail)
+exten => failed,1,NoOp(Lembrete ${REMINDER_ID} tentativa ${ATTEMPT_NUM}: chamada falhou)
+ same =>        n,UserEvent(LembreteNaoAtendido,reminder_id: ${REMINDER_ID},attempt: ${ATTEMPT_NUM},reason: ${DIALSTATUS})
+ same =>        n,Hangup()
+
+exten => h,1,NoOp(Hangup reminder_id=${REMINDER_ID})
